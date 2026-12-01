@@ -211,7 +211,7 @@
     restitution: 0.88,
   };
 
-  // 调试：URL 参数可覆盖任意 CFG 项，如 ?cohesion=140&separate=170
+  // 调试：URL 参数可覆盖任意 CFG 项，如 ?fleeSpeed=160&preySpeed=70
   for (const [k, v] of new URLSearchParams(location.search)) {
     if (k in CFG && !isNaN(+v)) CFG[k] = +v;
   }
