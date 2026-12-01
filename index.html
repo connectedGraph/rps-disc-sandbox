@@ -1,0 +1,966 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>ROCK PAPER SCISSORS — 圆盘沙盒</title>
+<style>
+  :root {
+    --bg: #101113;
+    --ink: #f2f3f5;
+    --rock: #a9abb0;
+    --paper: #e9eef5;
+    --scissor: #ff6a45;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
+  body {
+    font-family: "Inter", "Helvetica Neue", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+    color: var(--ink);
+    user-select: none;
+    touch-action: none;
+  }
+  canvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; }
+
+  /* ---------- HUD ---------- */
+  .hud {
+    position: fixed; inset: 0; pointer-events: none;
+    display: flex; flex-direction: column; justify-content: space-between;
+    padding: max(14px, env(safe-area-inset-top)) 18px max(16px, env(safe-area-inset-bottom));
+  }
+  .top { text-align: center; }
+  h1 {
+    margin: 0; font-size: clamp(20px, 4.4vw, 38px); letter-spacing: .04em;
+    font-weight: 900; text-transform: uppercase; line-height: 1.05;
+    text-shadow: 0 2px 0 rgba(0,0,0,.5);
+  }
+  .stage {
+    margin-top: .35em; font-size: clamp(13px, 2.1vw, 20px); font-weight: 800;
+    letter-spacing: .16em; color: #ffd75e; text-transform: uppercase;
+  }
+  .sub {
+    margin-top: .5em; font-size: 11px; letter-spacing: .18em; opacity: .32;
+    text-transform: uppercase;
+  }
+
+  /* counters */
+  .counts {
+    display: flex; justify-content: space-between; align-items: center;
+    width: 100%; pointer-events: none;
+  }
+  .cnt {
+    display: flex; align-items: center; gap: 6px;
+    font-variant-numeric: tabular-nums;
+    filter: drop-shadow(0 2px 8px rgba(0,0,0,.9));
+  }
+  .cnt svg { width: clamp(15px, 2.4vw, 20px); height: auto; opacity: .75; }
+  .cnt b { font-size: clamp(14px, 2.2vw, 19px); font-weight: 800; line-height: 1; letter-spacing: -.01em; }
+  .cnt b.pop { animation: pop .45s ease-out; }
+  @keyframes pop {
+    0% { transform: scale(1.5); color: #fff; }
+    100% { transform: scale(1); }
+  }
+  .cnt.rock b { color: #c9ccd2; }
+  .cnt.paper b { color: #e9eef5; }
+  .cnt.scissor b { color: var(--scissor); }
+
+  /* bottom bar */
+  .bottom { display: flex; flex-direction: column; gap: 10px; }
+  .bottom > .counts, .bottom > .bar { width: min(92%, var(--disc, 100%)); align-self: center; }
+  .bar {
+    height: 6px; border-radius: 99px; overflow: hidden; display: flex;
+    background: rgba(255,255,255,.08);
+  }
+  .bar i { display: block; height: 100%; transition: flex-grow .25s ease; }
+  .bar i.r { background: var(--rock); }
+  .bar i.p { background: var(--paper); }
+  .bar i.s { background: var(--scissor); }
+
+  .toolbar {
+    display: flex; gap: 7px; align-items: center;
+    pointer-events: auto;
+    overflow-x: auto; scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .toolbar::-webkit-scrollbar { display: none; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto;
+    padding: 8px 12px; border-radius: 999px;
+    border: 1px solid rgba(255,255,255,.16);
+    background: rgba(255,255,255,.05);
+    color: var(--ink); font: inherit; font-size: 12px; font-weight: 700;
+    letter-spacing: .06em; cursor: pointer;
+    transition: background .15s, border-color .15s, transform .1s;
+    backdrop-filter: blur(6px);
+  }
+  .chip:hover { background: rgba(255,255,255,.11); }
+  .chip:active { transform: scale(.96); }
+  .chip.on { background: #fff; color: #121316; border-color: #fff; }
+  .chip .k {
+    font-size: 10px; opacity: .55; font-weight: 600;
+  }
+  .chip.on .k { opacity: .5; }
+  .spacer { flex: 1 1 auto; }
+  .toggle { opacity: .75; }
+  .toggle.on { opacity: 1; }
+
+  .hint {
+    font-size: 11px; letter-spacing: .12em; opacity: .3; text-transform: uppercase;
+  }
+
+  /* flash on "no walls" */
+  .flash {
+    position: fixed; inset: 0; pointer-events: none; opacity: 0;
+    background: radial-gradient(circle at 50% 50%, rgba(255,215,94,.16), transparent 60%);
+    transition: opacity .5s;
+  }
+  .flash.go { opacity: 1; transition: opacity .08s; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div class="hud">
+  <div class="top">
+    <h1>Rock Paper Scissors</h1>
+    <div class="stage" id="stageTitle">Stage: Pizza</div>
+    <div class="sub">Drag to throw · click to drop</div>
+  </div>
+
+  <div class="bottom">
+<div class="counts">
+  <div class="cnt rock"><svg viewBox="0 0 24 24"><path d="M12 3l8 5.2v7.6L12 21l-8-5.2V8.2z" fill="#a9abb0"/></svg><b>0</b></div>
+  <div class="cnt paper"><svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="16" rx="1.5" fill="#e9eef5"/></svg><b>0</b></div>
+  <div class="cnt scissor"><svg viewBox="0 0 24 24"><circle cx="7" cy="8" r="3.2" fill="none" stroke="#ff6a45" stroke-width="2"/><circle cx="17" cy="8" r="3.2" fill="none" stroke="#ff6a45" stroke-width="2"/><path d="M8.6 10.5L16 20M15.4 10.5L8 20" stroke="#9fb4c8" stroke-width="2.2"/></svg><b>0</b></div>
+</div>
+    <div class="bar">
+      <i class="r" id="barR" style="flex-grow:1"></i>
+      <i class="p" id="barP" style="flex-grow:1"></i>
+      <i class="s" id="barS" style="flex-grow:1"></i>
+    </div>
+    <div class="toolbar">
+      <button class="chip on" data-spawn="0"><svg width="13" height="13" viewBox="0 0 24 24"><path d="M12 3l8 5.2v7.6L12 21l-8-5.2V8.2z" fill="#a9abb0"/></svg>石头<span class="k">1</span></button>
+      <button class="chip" data-spawn="1"><svg width="13" height="13" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="16" rx="1.5" fill="#e9eef5"/></svg>布<span class="k">2</span></button>
+      <button class="chip" data-spawn="2"><svg width="13" height="13" viewBox="0 0 24 24"><circle cx="7" cy="8" r="3.2" fill="none" stroke="#ff6a45" stroke-width="2"/><circle cx="17" cy="8" r="3.2" fill="none" stroke="#ff6a45" stroke-width="2"/><path d="M8.6 10.5L16 20M15.4 10.5L8 20" stroke="#9fb4c8" stroke-width="2.2"/></svg>剪刀<span class="k">3</span></button>
+      <span class="spacer"></span>
+      <button class="chip toggle" id="btnWalls">边界<span class="k">W</span></button>
+      <button class="chip toggle" id="btnPause">暂停<span class="k">空格</span></button>
+      <button class="chip toggle" id="btnReset">重开<span class="k">R</span></button>
+    </div>
+    <div class="hint" id="hint">拖动可以直接把物体甩进盘子里</div>
+  </div>
+</div>
+<div class="flash" id="flash"></div>
+
+<script>
+(() => {
+  "use strict";
+
+  const TAU = Math.PI * 2;
+  const ROCK = 0, PAPER = 1, SCISSOR = 2;
+  const NAMES = ["ROCK", "PAPER", "SCISSORS"];
+  // 谁吃谁：BEATS[a] = b 表示 a 赢 b
+  const BEATS = [SCISSOR, ROCK, PAPER];
+
+  const canvas = document.getElementById("c");
+  const ctx = canvas.getContext("2d", { alpha: false });
+  let W = 0, H = 0, DPR = 1;
+
+  // ---------------- world ----------------
+  const world = {
+    cx: 0, cy: 0,     // 圆盘中心
+    R: 0,             // 圆盘半径
+    walls: true,
+    paused: false,
+    time: 0,
+    bodies: [],
+    stage: 0,
+  };
+
+  const STAGES = ["Pizza", "Fish Tank", "Bubble Tea", "Moon Colony", "The Void"];
+
+  // 行为参数（用 Node 版扫参得出：240s 内三类长期共存）
+  const CFG = {
+    sense: 110,        // 感知半径
+    chase: 20,         // 追猎物的加速度
+    flee: 60,          // 躲天敌的加速度
+    cohesion: 0,       // 同类抱团（0 = 各自行动）
+    separate: 170,     // 异类互斥
+    thermal: 900,      // 热扰动：每帧随机冲量，让系统永不冻结
+    damp: 0.996,       // 每帧阻尼
+    maxSpeed: 130,
+    pConvert: 0.85,    // 接触时转化概率
+    cooldown: 0.35,    // 转化后的免疫时间
+    restitution: 0.88,
+    kick: 95,          // 转化时给双方的冲量
+  };
+
+  // 调试：URL 参数可覆盖任意 CFG 项，如 ?cohesion=140&separate=170
+  for (const [k, v] of new URLSearchParams(location.search)) {
+    if (k in CFG && !isNaN(+v)) CFG[k] = +v;
+  }
+
+  // ---------------- body ----------------
+  let uid = 1;
+  function Body(type, x, y, r) {
+    const ang = Math.random() * TAU;
+    const sp = 40 + Math.random() * 50;
+    return {
+      id: uid++,
+      type,
+      x, y,
+      vx: Math.cos(ang) * sp,
+      vy: Math.sin(ang) * sp,
+      r: r || baseRadius(type),
+      angle: Math.random() * TAU,
+      spin: (Math.random() - 0.5) * 0.05,
+      // 几何种子：石头多边形 / 布褶皱
+      seed: Math.random() * 1000,
+      cool: 0,            // 转化冷却
+      born: world.time,   // 出生时间，用于入场动画
+      alive: true,
+    };
+  }
+
+  function baseRadius(type) {
+    // 跟圆盘半径挂钩：保证盘内面积和数量匹配，小窗也不会挤爆
+    const k = world.R / 380;
+    const base = type === ROCK ? 16 : type === PAPER ? 18 : 19;
+    return base * Math.min(1.15, Math.max(0.42, k));
+  }
+
+  // ---------------- spatial hash ----------------
+  // 网格边长需 >= 感知半径，保证 3x3 邻域覆盖整个感知圈
+  const CELL = 128;
+  let grid = new Map();
+  const key = (cx, cy) => cx * 73856093 ^ cy * 19349663;
+
+  function rebuildGrid() {
+    grid.clear();
+    for (const b of world.bodies) {
+      const gx = Math.floor(b.x / CELL), gy = Math.floor(b.y / CELL);
+      const k = key(gx, gy);
+      let cell = grid.get(k);
+      if (!cell) { cell = []; grid.set(k, cell); }
+      cell.push(b);
+    }
+  }
+
+  function nearby(x, y, out) {
+    out.length = 0;
+    const gx = Math.floor(x / CELL), gy = Math.floor(y / CELL);
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dy = -1; dy <= 1; dy++) {
+        const cell = grid.get(key(gx + dx, gy + dy));
+        if (cell) for (let i = 0; i < cell.length; i++) out.push(cell[i]);
+      }
+    return out;
+  }
+
+  // ---------------- simulation ----------------
+  const tmpA = [], tmpB = [];
+
+  function step(dt) {
+    const bodies = world.bodies;
+
+    // 1. 感知 + 转向：追猎物、躲天敌
+    for (const a of bodies) {
+      if (a.cool > 0) a.cool -= dt;
+
+      let preyX = 0, preyY = 0, preyN = 0, preyD = 1e9;
+      let predX = 0, predY = 0, predN = 0, predD = 1e9;
+
+      const list = nearby(a.x, a.y, tmpA);
+      for (const b of list) {
+        if (b === a || !b.alive) continue;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 > CFG.sense * CFG.sense || d2 < 0.0001) continue;
+        const d = Math.sqrt(d2);
+        if (b.type === BEATS[a.type]) {          // b 吃 a → 逃
+          if (d < predD) { predD = d; predX = dx / d; predY = dy / d; }
+          predN++;
+        } else if (BEATS[b.type] === a.type) {   // a 吃 b → 追
+          if (d < preyD) { preyD = d; preyX = dx / d; preyY = dy / d; }
+          preyN++;
+        }
+      }
+
+      let ax = 0, ay = 0;
+      if (preyN) {
+        const w = 1.0 / (1 + preyD / CFG.sense);
+        ax += preyX * CFG.chase * w;
+        ay += preyY * CFG.chase * w;
+      }
+      if (predN) {
+        const w = 1.0 / (1 + predD / (CFG.sense * 0.8));
+        ax -= predX * CFG.flee * w;
+        ay -= predY * CFG.flee * w;
+      }
+
+      // 同类轻微抱团（视频里的成团感），异类互相让开（防止塌成一坨）
+      let sx = 0, sy = 0, sn = 0, ox = 0, oy = 0, on = 0;
+      for (const b of list) {
+        if (b === a) continue;
+        const ddx = b.x - a.x, ddy = b.y - a.y;
+        const dd2 = ddx * ddx + ddy * ddy;
+        if (dd2 > CFG.sense * CFG.sense || dd2 < 1e-6) continue;
+        if (b.type === a.type) { sx += ddx; sy += ddy; sn++; }
+        else { const dd = Math.sqrt(dd2); ox += ddx / dd; oy += ddy / dd; on++; }
+      }
+      if (sn) {
+        const m = Math.hypot(sx, sy) || 1;
+        ax += (sx / m) * CFG.cohesion;
+        ay += (sy / m) * CFG.cohesion;
+      }
+      if (on) {
+        ax -= (ox / on) * CFG.separate;
+        ay -= (oy / on) * CFG.separate;
+      }
+
+      // 热扰动：每帧随机冲量，让系统永远不冻结（气体温度）
+      const th = CFG.thermal;
+      a.vx += ax * dt + (Math.random() - 0.5) * th * dt;
+      a.vy += ay * dt + (Math.random() - 0.5) * th * dt;
+
+      // 阻尼 + 限速
+      const damp = Math.pow(CFG.damp, dt * 60);
+      a.vx *= damp; a.vy *= damp;
+      const sp = Math.hypot(a.vx, a.vy);
+      if (sp > CFG.maxSpeed) {
+        a.vx = a.vx / sp * CFG.maxSpeed;
+        a.vy = a.vy / sp * CFG.maxSpeed;
+      } else if (sp < CFG.minSpeed && sp > 0.01) {
+        // 速度下限：像恒温器一样维持持续运动
+        a.vx = a.vx / sp * CFG.minSpeed;
+        a.vy = a.vy / sp * CFG.minSpeed;
+      } else if (sp <= 0.01) {
+        const t = Math.random() * TAU;
+        a.vx = Math.cos(t) * CFG.minSpeed;
+        a.vy = Math.sin(t) * CFG.minSpeed;
+      }
+
+      a.x += a.vx * dt;
+      a.y += a.vy * dt;
+      a.angle += a.spin * dt * 60;
+    }
+
+    // 2. 边界（圆形盘）
+    if (world.walls) {
+      const rMax = world.R - 4;
+      for (const a of bodies) {
+        const dx = a.x - world.cx, dy = a.y - world.cy;
+        const d = Math.hypot(dx, dy);
+        const lim = rMax - a.r;
+        if (d > lim) {
+          const nx = dx / d, ny = dy / d;
+          a.x = world.cx + nx * lim;
+          a.y = world.cy + ny * lim;
+          const vn = a.vx * nx + a.vy * ny;
+          if (vn > 0) {
+            a.vx -= (1 + 0.85) * vn * nx;
+            a.vy -= (1 + 0.85) * vn * ny;
+          }
+        }
+      }
+    } else {
+      // 无边界：圆盘线不再挡人，但物体仍被视野软边界兜住（否则打出屏幕就散了）
+      const ml = world.cx - world.R - 40, mr = world.cx + world.R + 40;
+      const mt = world.cy - world.R - 40, mb = world.cy + world.R + 40;
+      for (const a of bodies) {
+        const nx = a.x < ml ? 1 : a.x > mr ? -1 : 0;
+        const ny = a.y < mt ? 1 : a.y > mb ? -1 : 0;
+        if (nx) { a.x = nx > 0 ? ml + 1 : mr - 1; a.vx = Math.abs(a.vx) * nx * 0.9; }
+        if (ny) { a.y = ny > 0 ? mt + 1 : mb - 1; a.vy = Math.abs(a.vy) * ny * 0.9; }
+      }
+    }
+
+    // 3. 碰撞 + RPS 转化
+    rebuildGrid();
+    for (const a of bodies) {
+      if (!a.alive) continue;
+      const list = nearby(a.x, a.y, tmpB);
+      for (const b of list) {
+        if (b === a || !b.alive || b.id < a.id) continue;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const rr = a.r + b.r;
+        const d2 = dx * dx + dy * dy;
+        if (d2 > rr * rr || d2 < 1e-6) continue;
+
+        const d = Math.sqrt(d2);
+        const nx = dx / d, ny = dy / d;
+
+        // === 规则判定 ===
+        if (a.type !== b.type) {
+          let winner = null, loser = null;
+          if (BEATS[a.type] === b.type) { winner = a; loser = b; }
+          else if (BEATS[b.type] === a.type) { winner = b; loser = a; }
+
+          if (winner && loser && loser.cool <= 0 && Math.random() < CFG.pConvert) {
+            convert(loser, winner.type);
+            // 必须分开到不重叠，否则下一帧会立刻再次判定 → 连锁雪崩
+            const sep = (winner.r + loser.r) * 1.08;
+            loser.x = winner.x + nx * sep;
+            loser.y = winner.y + ny * sep;
+            loser.vx = nx * CFG.kick; loser.vy = ny * CFG.kick;
+            winner.vx = -nx * CFG.kick * 0.45;
+            winner.vy = -ny * CFG.kick * 0.45;
+            continue;
+          }
+        }
+
+        // === 弹性碰撞 ===
+        const overlap = rr - d;
+        if (overlap > 0) {
+          const px = nx * overlap * 0.5, py = ny * overlap * 0.5;
+          a.x -= px; a.y -= py;
+          b.x += px; b.y += py;
+
+          const rvx = b.vx - a.vx, rvy = b.vy - a.vy;
+          const vn = rvx * nx + rvy * ny;
+          if (vn < 0) {
+            const e = CFG.restitution;
+            const j = -(1 + e) * vn * 0.5;
+            a.vx -= j * nx; a.vy -= j * ny;
+            b.vx += j * nx; b.vy += j * ny;
+          }
+        }
+      }
+    }
+
+    world.time += dt;
+  }
+
+  function convert(loser, type) {
+    loser.type = type;
+    loser.r = baseRadius(type);
+    loser.seed = Math.random() * 1000;
+    loser.cool = CFG.cooldown;
+    loser.spin = (Math.random() - 0.5) * 0.05;
+    loser.flash = 1;
+    // 计数弹一下
+    bumpCount(type);
+  }
+
+  const lastCounts = [0, 0, 0];
+  function bumpCount(type) {
+    const el = document.querySelectorAll(".cnt b")[type];
+    if (!el) return;
+    el.classList.remove("pop");
+    void el.offsetWidth;
+    el.classList.add("pop");
+  }
+
+  // ---------------- rendering ----------------
+  let vignette = null;
+
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.floor(W * DPR);
+    canvas.height = Math.floor(H * DPR);
+    canvas.style.width = W + "px";
+    canvas.style.height = H + "px";
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+    world.cx = W / 2;
+    // 顶部标题 ~110px，底部 HUD ~130px，圆盘放在中间偏上
+    const topPad = Math.min(150, H * 0.16);
+    const botPad = Math.min(160, H * 0.18);
+    const availH = H - topPad - botPad;
+    world.cy = topPad + availH / 2;
+    world.R = Math.min(W * 0.47, availH * 0.5);
+    document.documentElement.style.setProperty("--disc", (world.R * 2) + "px");
+
+    // 预渲染暗角
+    vignette = ctx.createRadialGradient(world.cx, world.cy, world.R * 0.5,
+                                        world.cx, world.cy, Math.max(W, H) * 0.78);
+    vignette.addColorStop(0, "rgba(0,0,0,0)");
+    vignette.addColorStop(1, "rgba(0,0,0,0.55)");
+  }
+
+  function drawBackground() {
+    ctx.fillStyle = "#101113";
+    ctx.fillRect(0, 0, W, H);
+
+    // 盘内略微亮一点的底
+    const g = ctx.createRadialGradient(world.cx, world.cy, 0, world.cx, world.cy, world.R);
+    g.addColorStop(0, "#191a1f");
+    g.addColorStop(0.75, "#16171b");
+    g.addColorStop(1, "#111216");
+    ctx.beginPath();
+    ctx.arc(world.cx, world.cy, world.R, 0, TAU);
+    ctx.fillStyle = g;
+    ctx.fill();
+
+    // 边界圈
+    if (world.walls) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(world.cx, world.cy, world.R, 0, TAU);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "rgba(150,200,255,.85)";
+      ctx.shadowColor = "rgba(120,180,255,.9)";
+      ctx.shadowBlur = 22;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = "rgba(255,255,255,.25)";
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      // 虚线提示“没有墙”
+      ctx.save();
+      ctx.setLineDash([6, 14]);
+      ctx.beginPath();
+      ctx.arc(world.cx, world.cy, world.R, 0, TAU);
+      ctx.strokeStyle = "rgba(255,215,94,.22)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  // ---- 石头 ----
+  function rockPath(b) {
+    const n = 8;
+    const seeds = [];
+    // 用 seed 生成稳定的多边形
+    let s = b.seed;
+    const rnd = () => { s = (s * 9301 + 49297) % 233280; return s / 233280; };
+    for (let i = 0; i < n; i++) seeds.push(0.78 + rnd() * 0.34);
+    const pts = seeds.map((f, i) => {
+      const a = (i / n) * TAU;
+      return [Math.cos(a) * f, Math.sin(a) * f];
+    });
+    return pts;
+  }
+
+  function drawRock(b) {
+    const pts = rockPath(b);
+    const r = b.r * 1.12;
+    ctx.save();
+    ctx.translate(b.x, b.y);
+    ctx.rotate(b.angle);
+
+    // 阴影
+    ctx.save();
+    ctx.translate(1.5, 2.5);
+    ctx.beginPath();
+    pts.forEach(([px, py], i) => {
+      const x = px * r, y = py * r;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.closePath();
+    ctx.fillStyle = "rgba(0,0,0,.35)";
+    ctx.fill();
+    ctx.restore();
+
+    // 主体
+    ctx.beginPath();
+    pts.forEach(([px, py], i) => {
+      const x = px * r, y = py * r;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.closePath();
+    const g = ctx.createLinearGradient(-r, -r, r, r);
+    g.addColorStop(0, "#d3d5d9");
+    g.addColorStop(0.45, "#b6b8bd");
+    g.addColorStop(1, "#8d9096");
+    ctx.fillStyle = g;
+    ctx.fill();
+
+    // 面片高光 / 阴影
+    const n = pts.length;
+    for (let i = 0; i < n; i++) {
+      const p0 = pts[i], p1 = pts[(i + 1) % n];
+      const mid = [(p0[0] + p1[0]) / 2 * 0.55, (p0[1] + p1[1]) / 2 * 0.55];
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(p0[0] * r, p0[1] * r);
+      ctx.lineTo(mid[0] * r, mid[1] * r);
+      ctx.closePath();
+      ctx.fillStyle = i % 2 ? "rgba(255,255,255,.16)" : "rgba(60,63,70,.12)";
+      ctx.fill();
+    }
+
+    // 描边
+    ctx.beginPath();
+    pts.forEach(([px, py], i) => {
+      const x = px * r, y = py * r;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.closePath();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = "rgba(70,72,80,.55)";
+    ctx.stroke();
+
+    // 左上高光
+    ctx.beginPath();
+    ctx.ellipse(-r * 0.3, -r * 0.38, r * 0.34, r * 0.2, -0.5, 0, TAU);
+    ctx.fillStyle = "rgba(255,255,255,.28)";
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  // ---- 布 ----
+  function drawPaper(b) {
+    const w = b.r * 1.75, h = b.r * 2.1;
+    ctx.save();
+    ctx.translate(b.x, b.y);
+    ctx.rotate(b.angle);
+
+    // 阴影
+    ctx.beginPath();
+    roundRect(ctx, -w / 2 + 2, -h / 2 + 3, w, h, 2);
+    ctx.fillStyle = "rgba(0,0,0,.3)";
+    ctx.fill();
+
+    // 纸张
+    ctx.beginPath();
+    roundRect(ctx, -w / 2, -h / 2, w, h, 2);
+    ctx.fillStyle = "#eef2f7";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(140,175,205,.9)";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // 右上折角
+    const f = Math.min(w, h) * 0.28;
+    ctx.beginPath();
+    ctx.moveTo(w / 2 - f, -h / 2);
+    ctx.lineTo(w / 2, -h / 2 + f);
+    ctx.lineTo(w / 2 - f, -h / 2 + f);
+    ctx.closePath();
+    ctx.fillStyle = "#cfdcea";
+    ctx.fill();
+
+    // 文字线
+    ctx.strokeStyle = "rgba(120,150,180,.55)";
+    ctx.lineWidth = 1;
+    const lines = 4;
+    for (let i = 0; i < lines; i++) {
+      const y = -h / 2 + h * 0.28 + i * (h * 0.15);
+      const len = i === lines - 1 ? w * 0.45 : w * 0.66;
+      ctx.beginPath();
+      ctx.moveTo(-w / 2 + w * 0.16, y);
+      ctx.lineTo(-w / 2 + w * 0.16 + len, y);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  // ---- 剪刀 ----
+  function drawScissors(b) {
+    const s = b.r / 14;
+    ctx.save();
+    ctx.translate(b.x, b.y);
+    ctx.rotate(b.angle);
+    ctx.scale(s, s);
+
+    // 阴影
+    ctx.save();
+    ctx.translate(1.5, 2.5);
+    drawScissorShape(0.28);
+    ctx.restore();
+
+    drawScissorShape(1);
+    ctx.restore();
+  }
+
+  function drawScissorShape(alpha) {
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    const sides = [-0.30, 0.30];
+
+    for (const a of sides) {
+      ctx.save();
+      // 一侧：刀片朝上、手柄环朝下
+      ctx.rotate(a);
+
+      // ---- 手柄（橙色环） ----
+      ctx.beginPath();
+      ctx.moveTo(0, -1);
+      ctx.lineTo(0, 8.6);
+      ctx.lineWidth = 3.0;
+      ctx.strokeStyle = alpha < 1 ? "rgba(0,0,0,.30)" : "#ff6a45";
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.ellipse(0, 12.6, 3.5, 4.9, 0, 0, TAU);
+      ctx.lineWidth = 3.0;
+      ctx.strokeStyle = alpha < 1 ? "rgba(0,0,0,.30)" : "#ff6a45";
+      ctx.stroke();
+
+      // ---- 刀片（朝上，细长带尖） ----
+      ctx.beginPath();
+      ctx.moveTo(1.0, 1.5);
+      ctx.quadraticCurveTo(2.0, -9, 1.3, -19.5);
+      ctx.quadraticCurveTo(0.6, -22.2, -0.7, -21.4);
+      ctx.quadraticCurveTo(-1.8, -17.5, -1.4, -8);
+      ctx.quadraticCurveTo(-1.2, -3.4, -1.0, 1.5);
+      ctx.closePath();
+
+      if (alpha < 1) {
+        ctx.fillStyle = "rgba(0,0,0,.30)";
+      } else {
+        const g = ctx.createLinearGradient(-2, -20, 2, 0);
+        g.addColorStop(0, "#f0f5fa");
+        g.addColorStop(0.42, "#b9c8d6");
+        g.addColorStop(1, "#7d93a7");
+        ctx.fillStyle = g;
+      }
+      ctx.fill();
+      ctx.lineWidth = 0.8;
+      ctx.strokeStyle = "rgba(55,75,95,.6)";
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    // 中轴
+    ctx.beginPath();
+    ctx.arc(0, 0, 1.9, 0, TAU);
+    ctx.fillStyle = alpha < 1 ? "rgba(0,0,0,.30)" : "#46525e";
+    ctx.fill();
+  }
+
+  function roundRect(c, x, y, w, h, r) {
+    c.moveTo(x + r, y);
+    c.arcTo(x + w, y, x + w, y + h, r);
+    c.arcTo(x + w, y + h, x, y + h, r);
+    c.arcTo(x, y + h, x, y, r);
+    c.arcTo(x, y, x + w, y, r);
+    c.closePath();
+  }
+
+  function drawBody(b) {
+    // 转化瞬间的白闪
+    const age = world.time - b.born;
+    const pop = age < 0.22 ? 1 + (0.22 - age) * 1.2 : 1;
+
+    ctx.save();
+    if (pop !== 1) {
+      ctx.translate(b.x, b.y);
+      ctx.scale(pop, pop);
+      ctx.translate(-b.x, -b.y);
+    }
+    if (b.type === ROCK) drawRock(b);
+    else if (b.type === PAPER) drawPaper(b);
+    else drawScissors(b);
+
+    if (b.flash > 0) {
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.r * 1.5, 0, TAU);
+      ctx.fillStyle = `rgba(255,255,255,${b.flash * 0.35})`;
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // ---------------- HUD sync ----------------
+  const elR = document.getElementById("barR");
+  const elP = document.getElementById("barP");
+  const elS = document.getElementById("barS");
+  const cntEls = document.querySelectorAll(".cnt b");
+
+  function syncHud() {
+    let r = 0, p = 0, s = 0;
+    for (const b of world.bodies) {
+      if (b.type === ROCK) r++;
+      else if (b.type === PAPER) p++;
+      else s++;
+    }
+    const tot = Math.max(1, r + p + s);
+    elR.style.flexGrow = r + 0.001;
+    elP.style.flexGrow = p + 0.001;
+    elS.style.flexGrow = s + 0.001;
+
+    // 只有变化才更新，避免每帧重排
+    const vals = [r, p, s];
+    for (let i = 0; i < 3; i++) {
+      if (vals[i] !== lastCounts[i]) {
+        lastCounts[i] = vals[i];
+        if (cntEls[i]) cntEls[i].textContent = vals[i];
+      }
+    }
+    return { r, p, s, tot };
+  }
+
+  // ---------------- spawn ----------------
+  function spawnRandom(type, n) {
+    for (let i = 0; i < n; i++) {
+      const ang = Math.random() * TAU;
+      const rad = Math.sqrt(Math.random()) * world.R * 0.82;
+      const x = world.cx + Math.cos(ang) * rad;
+      const y = world.cy + Math.sin(ang) * rad;
+      world.bodies.push(Body(type, x, y));
+    }
+  }
+
+  function seedPopulation() {
+    world.bodies.length = 0;
+    const area = Math.PI * world.R * world.R;
+    const r = baseRadius(ROCK);
+    // 目标填充率 ~22%
+    const total = Math.round(Math.min(360, Math.max(60, (area * 0.22) / (Math.PI * r * r))));
+    const each = Math.floor(total / 3);
+    spawnRandom(ROCK, each);
+    spawnRandom(PAPER, each);
+    spawnRandom(SCISSOR, total - each * 2);
+  }
+
+  // ---------------- interaction ----------------
+  let spawnType = ROCK;
+  const pointer = { down: false, x: 0, y: 0, px: 0, py: 0, t: 0, moved: 0 };
+
+  function toWorld(e) {
+    const r = canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  canvas.addEventListener("pointerdown", (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    const p = toWorld(e);
+    pointer.down = true; pointer.x = p.x; pointer.y = p.y;
+    pointer.px = p.x; pointer.py = p.y; pointer.t = performance.now();
+    pointer.moved = 0;
+    canvas.style.cursor = "grabbing";
+  });
+
+  canvas.addEventListener("pointermove", (e) => {
+    if (!pointer.down) return;
+    const p = toWorld(e);
+    pointer.moved += Math.hypot(p.x - pointer.x, p.y - pointer.y);
+    pointer.px = pointer.x; pointer.py = pointer.y;
+    pointer.x = p.x; pointer.y = p.y;
+  });
+
+  canvas.addEventListener("pointerup", (e) => {
+    const p = toWorld(e);
+    pointer.down = false;
+    canvas.style.cursor = "crosshair";
+
+    const inside = Math.hypot(p.x - world.cx, p.y - world.cy) < world.R;
+    if (!inside) return;
+
+    if (pointer.moved > 12) {
+      // 甩：沿拖动方向丢出一把
+      const vx = (pointer.x - pointer.px) * 8;
+      const vy = (pointer.y - pointer.py) * 8;
+      const n = 3;
+      for (let i = 0; i < n; i++) {
+        const b = Body(spawnType, p.x + (Math.random() - 0.5) * 14,
+                                 p.y + (Math.random() - 0.5) * 14);
+        b.vx = vx + (Math.random() - 0.5) * 40;
+        b.vy = vy + (Math.random() - 0.5) * 40;
+        world.bodies.push(b);
+      }
+    } else {
+      // 点一下放一个
+      world.bodies.push(Body(spawnType, p.x, p.y));
+    }
+  });
+
+  // 工具栏
+  document.querySelectorAll("[data-spawn]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      spawnType = +btn.dataset.spawn;
+      document.querySelectorAll("[data-spawn]").forEach((b) => b.classList.remove("on"));
+      btn.classList.add("on");
+    });
+  });
+
+  const btnWalls = document.getElementById("btnWalls");
+  const flash = document.getElementById("flash");
+  const hint = document.getElementById("hint");
+
+  function setWalls(v) {
+    world.walls = v;
+    btnWalls.classList.toggle("on", v);
+    if (!v) {
+      flash.classList.add("go");
+      setTimeout(() => flash.classList.remove("go"), 120);
+      hint.textContent = "NO MORE WALLS — 现在靠环绕维持场内数量";
+    } else {
+      hint.textContent = "边界恢复：物体撞圆盘会反弹";
+    }
+  }
+
+  btnWalls.addEventListener("click", () => setWalls(!world.walls));
+
+  const btnPause = document.getElementById("btnPause");
+  function setPaused(v) {
+    world.paused = v;
+    btnPause.classList.toggle("on", v);
+    btnPause.firstChild.textContent = v ? "继续" : "暂停";
+  }
+  btnPause.addEventListener("click", () => setPaused(!world.paused));
+
+  document.getElementById("btnReset").addEventListener("click", reset);
+
+  function reset() {
+    seedPopulation();
+    world.time = 0;
+    world.stage = (world.stage + 1) % STAGES.length;
+    document.getElementById("stageTitle").textContent = "Stage: " + STAGES[world.stage];
+    hint.textContent = "拖动可以直接把物体甩进盘子里";
+  }
+
+  window.addEventListener("keydown", (e) => {
+    if (e.code === "Space") { e.preventDefault(); setPaused(!world.paused); }
+    else if (e.key === "r" || e.key === "R") reset();
+    else if (e.key === "w" || e.key === "W") setWalls(!world.walls);
+    else if (e.key === "1") document.querySelector('[data-spawn="0"]').click();
+    else if (e.key === "2") document.querySelector('[data-spawn="1"]').click();
+    else if (e.key === "3") document.querySelector('[data-spawn="2"]').click();
+  });
+
+  window.addEventListener("resize", () => { resize(); });
+
+  // ---------------- loop ----------------
+  let acc = 0, last = performance.now(), hudT = 0;
+  const FIXED = 1 / 60;
+
+  function frame(now) {
+    const dt = Math.min((now - last) / 1000, 0.1);
+    last = now;
+
+    if (!world.paused) {
+      acc += dt;
+      let guard = 0;
+      while (acc >= FIXED && guard++ < 5) {
+        step(FIXED);
+        acc -= FIXED;
+      }
+      // 冷却 / 闪光衰减
+      for (const b of world.bodies) if (b.flash > 0) b.flash -= dt * 3;
+    }
+
+    drawBackground();
+    for (const b of world.bodies) drawBody(b);
+
+    hudT += dt;
+    if (hudT > 0.1) { syncHud(); hudT = 0; }
+
+    requestAnimationFrame(frame);
+  }
+
+  // ---------------- boot ----------------
+  resize();
+  seedPopulation();
+  setWalls(true);
+  requestAnimationFrame(frame);
+
+  // 暴露给调试
+  window.__rps = { world, spawnRandom, seedPopulation, setWalls };
+})();
+</script>
+</body>
+</html>
