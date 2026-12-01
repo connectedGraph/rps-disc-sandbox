@@ -199,21 +199,26 @@
   // 比较「最近的下位（我能吃）」和「最近的上位（能吃我）」，哪边近就往哪边走：
   // 近了就趋近猎杀，更近就朝反方向夺路而逃。不叠加、不求和。
   const CFG = {
-    sense: 110,        // 感知半径
-    preySpeed: 55,     // 扑向猎物时的巡航速度（慢，追击才需要时间）
-    fleeSpeed: 110,    // 逃离捕食者时的巡航速度（约为猎物两倍，逃得掉才有种群平衡）
-    inertia: 0.93,     // 速度保持率：越小转向越干脆
-    noise: 40,         // 随机扰动，防止三类精确追逐导致整体冻结
-    maxSpeed: 170,
-    pConvert: 0.85,    // 接触时转化概率
-    cooldown: 2.5,     // 转化后的免疫时间
-    floorCount: 0.08,  // 某一类少于总数的 8% 就补种，兜住灭绝态（0 = 关闭）
+    sense: 40,         // 感知半径：约 4 个身位
+    preyAcc: 250,      // 追猎物时的加速度
+    fleeAcc: 400,      // 逃天敌时的加速度（1.6x）
+    noise: 2000,       // 热扰动。必须够强 —— 它同时干两件事：维持流动，
+                       // 以及不断打散转化形成的同色团（见 README）
+    damp: 0.985,       // 每帧阻尼，与噪声一起维持能量收支
+    maxSpeed: 160,
+    pConvert: 0.005,   // 接触时转化概率。必须很小 —— 见 README「为什么转化必须这么稀疏」
+    cooldown: 2.0,     // 转化后的免疫时间
+    kick: 60,          // 转化时把双方弹开的冲量
+    floorCount: 0,     // 某类低于总数 8% 就补种；低转化率下不需要，设 0 关闭
     restitution: 0.88,
+    initMode: 'uniform',  // 三类交错撒点（'sector' 为三等分扇区，仅供对照）
   };
 
-  // 调试：URL 参数可覆盖任意 CFG 项，如 ?fleeSpeed=160&preySpeed=70
+  // 调试：URL 参数可覆盖任意 CFG 项，如 ?sense=60&fleeAcc=600&initMode=sector
   for (const [k, v] of new URLSearchParams(location.search)) {
-    if (k in CFG && !isNaN(+v)) CFG[k] = +v;
+    if (!(k in CFG)) continue;
+    if (typeof CFG[k] === 'string') CFG[k] = v;
+    else if (!isNaN(+v)) CFG[k] = +v;
   }
 
   // ---------------- body ----------------
@@ -319,29 +324,32 @@
       }
 
       // 二选一：天敌不比我最近的猎物更远，就先跑
-      let tx = 0, ty = 0, cruise = CFG.preySpeed;
+      let tx = 0, ty = 0, acc = 0;
       if (pred && predD2 <= preyD2) {
         tx = a.x - pred.x; ty = a.y - pred.y;
-        cruise = CFG.fleeSpeed;
+        acc = CFG.fleeAcc;
       } else if (prey) {
         tx = prey.x - a.x; ty = prey.y - a.y;
-        cruise = CFG.preySpeed;
+        acc = CFG.preyAcc;
       }
 
+      // 朝目标施加加速度，而不是直接把速度覆盖成巡航速度。
+      // 覆盖速度会让「追上目标」的瞬间动量归零 → 全盘沉降成静止晶格；
+      // 施加加速度则保留了惯性，追过头会继续滑行，才有持续流动。
       const tl = Math.hypot(tx, ty);
       if (tl > 1e-6) {
-        tx /= tl; ty /= tl;
-        const k = CFG.inertia;
-        a.vx = a.vx * k + tx * cruise * (1 - k);
-        a.vy = a.vy * k + ty * cruise * (1 - k);
-      } else {
-        a.vx *= CFG.inertia;
-        a.vy *= CFG.inertia;
+        a.vx += (tx / tl) * acc * dt;
+        a.vy += (ty / tl) * acc * dt;
       }
 
-      // 热扰动：没有它，三类会精确地互相绕圈，整体冻成一个静止的旋转图腾
+      // 热扰动
       a.vx += (Math.random() - 0.5) * CFG.noise * dt;
       a.vy += (Math.random() - 0.5) * CFG.noise * dt;
+
+      // 阻尼
+      const dmp = Math.pow(CFG.damp, dt * 60);
+      a.vx *= dmp;
+      a.vy *= dmp;
 
       const sp = Math.hypot(a.vx, a.vy);
       if (sp > CFG.maxSpeed) {
@@ -412,9 +420,9 @@
             const sep = (winner.r + loser.r) * 1.08;
             loser.x = winner.x + nx * sep;
             loser.y = winner.y + ny * sep;
-            loser.vx = nx * CFG.preySpeed; loser.vy = ny * CFG.preySpeed;
-            winner.vx = -nx * CFG.preySpeed * 0.45;
-            winner.vy = -ny * CFG.preySpeed * 0.45;
+            loser.vx = nx * CFG.kick; loser.vy = ny * CFG.kick;
+            winner.vx = -nx * CFG.kick * 0.5;
+            winner.vy = -ny * CFG.kick * 0.5;
             continue;
           }
         }
@@ -864,23 +872,34 @@
     const r = baseRadius(ROCK);
     // 目标填充率 ~22%
     const total = Math.round(Math.min(360, Math.max(60, (area * 0.22) / (Math.PI * r * r))));
-    const per = Math.floor(total / 3);
-    const counts = [per, per, total - per * 2];
 
-    const wedge = TAU / 3;
-    const maxR = world.R - r * 1.6;
-
-    for (let t = 0; t < 3; t++) {
-      const a0 = -Math.PI / 2 + t * wedge;   // 石头在正上方那块
-      for (const [ox, oy] of sectorPoints(a0, wedge, counts[t], maxR)) {
-        const x = world.cx + ox;
-        const y = world.cy + oy;
-        const b = Body(t, x, y);
-        // 初始朝本方扇区中心附近飞，避免一开局就散开
-        b.vx = Math.cos(a0 + wedge / 2) * CFG.preySpeed * 0.3;
-        b.vy = Math.sin(a0 + wedge / 2) * CFG.preySpeed * 0.3;
-        world.bodies.push(b);
+    if (CFG.initMode === 'sector') {
+      // 三等分扇区：三种各占 120°，扇区内环形交错铺开
+      const per = Math.floor(total / 3);
+      const counts = [per, per, total - per * 2];
+      const wedge = TAU / 3;
+      const maxR = world.R - r * 1.6;
+      for (let t = 0; t < 3; t++) {
+        const a0 = -Math.PI / 2 + t * wedge;
+        for (const [ox, oy] of sectorPoints(a0, wedge, counts[t], maxR)) {
+          world.bodies.push(Body(t, world.cx + ox, world.cy + oy));
+        }
       }
+      return;
+    }
+
+    // 均匀交错撒点：三类轮流取模，各自随机均匀分布在盘内。
+    // 这是保持「交错」的关键——按类型分区的话，分块一开始就被写死了，
+    // 之后的追逃只会强化它，永远不会散开。
+    for (let i = 0; i < total; i++) {
+      const ang = Math.random() * TAU;
+      const rad = Math.sqrt(Math.random()) * (world.R - r * 2);
+      const b = Body(i % 3, world.cx + Math.cos(ang) * rad, world.cy + Math.sin(ang) * rad);
+      const a2 = Math.random() * TAU;
+      const sp0 = 40 + Math.random() * 40;
+      b.vx = Math.cos(a2) * sp0;
+      b.vy = Math.sin(a2) * sp0;
+      world.bodies.push(b);
     }
   }
 
