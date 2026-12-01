@@ -206,10 +206,13 @@
                        // 以及不断打散转化形成的同色团（见 README）
     damp: 0.985,       // 每帧阻尼，与噪声一起维持能量收支
     maxSpeed: 160,
-    pConvert: 0.005,   // 接触时转化概率。必须很小 —— 见 README「为什么转化必须这么稀疏」
-    cooldown: 2.0,     // 转化后的免疫时间
+    pConvert: 1.0,     // 接触即转化（撞上就分胜负）
+    cooldown: 0.5,     // 转化后的免疫时间
     kick: 60,          // 转化时把双方弹开的冲量
-    floorCount: 0,     // 某类低于总数 8% 就补种；低转化率下不需要，设 0 关闭
+    lifeMax: 8,        // 单个单位存活秒数，到期后在随机位置以随机类型重生。
+                       // 这是让「撞上必转化」还能维持共存的关键：重生引入了"空位"，
+                       // 相当于持续往盘里注入新血，抵消单色吸收态。
+    floorCount: 0,     // 某类低于总数 8% 就补种；lifeMax 开启后不需要
     restitution: 0.88,
     initMode: 'uniform',  // 三类交错撒点（'sector' 为三等分扇区，仅供对照）
   };
@@ -238,6 +241,7 @@
       // 几何种子：石头多边形 / 布褶皱
       seed: Math.random() * 1000,
       cool: 0,            // 转化冷却
+      age: Math.random() * (CFG.lifeMax || 1e9),  // 年龄，到期重生
       born: world.time,   // 出生时间，用于入场动画
       alive: true,
     };
@@ -408,21 +412,15 @@
         const nx = dx / d, ny = dy / d;
 
         // === 规则判定 ===
+        // 撞上就分胜负：输的一方立刻变成赢的一方，留在原地。
+        // 只有 "输家刚转化过" 的冷却期内才豁免，避免同一对反复触发。
         if (a.type !== b.type) {
           let winner = null, loser = null;
           if (BEATS[a.type] === b.type) { winner = a; loser = b; }
           else if (BEATS[b.type] === a.type) { winner = b; loser = a; }
 
-          if (winner && loser && loser.cool <= 0 && Math.random() < CFG.pConvert) {
+          if (winner && loser && loser.cool <= 0) {
             convert(loser, winner.type);
-            // 必须分开到不重叠，否则下一帧会立刻再次判定 → 连锁雪崩。
-            // 1.08 这个系数很关键：0.9 会让整盘在 5 秒内统一。
-            const sep = (winner.r + loser.r) * 1.08;
-            loser.x = winner.x + nx * sep;
-            loser.y = winner.y + ny * sep;
-            loser.vx = nx * CFG.kick; loser.vy = ny * CFG.kick;
-            winner.vx = -nx * CFG.kick * 0.5;
-            winner.vy = -ny * CFG.kick * 0.5;
             continue;
           }
         }
@@ -443,6 +441,32 @@
             b.vx += j * nx; b.vy += j * ny;
           }
         }
+      }
+    }
+
+    // 4. 生命周期：到期在随机位置以随机类型重生。
+    //    没有这一步，"撞上必转化" 会在 90 秒内收敛成单色（吸收态）。
+    //    重生带来的空位 + 新类型，是维持续共存的关键机制。
+    if (CFG.lifeMax > 0) {
+      for (const b of bodies) {
+        b.age += dt;
+        if (b.age < CFG.lifeMax) continue;
+        b.age = 0;
+        const nt = Math.floor(Math.random() * 3);
+        if (nt !== b.type) bumpCount(nt);
+        b.type = nt;
+        b.r = baseRadius(nt);
+        b.seed = Math.random() * 1000;
+        b.cool = 0.2;
+        b.born = world.time;
+        const ang = Math.random() * TAU;
+        const rad = Math.sqrt(Math.random()) * (world.R - b.r * 2);
+        b.x = world.cx + Math.cos(ang) * rad;
+        b.y = world.cy + Math.sin(ang) * rad;
+        const a2 = Math.random() * TAU;
+        const sp0 = 40 + Math.random() * 40;
+        b.vx = Math.cos(a2) * sp0;
+        b.vy = Math.sin(a2) * sp0;
       }
     }
 
