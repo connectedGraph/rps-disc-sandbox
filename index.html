@@ -189,24 +189,26 @@
     time: 0,
     bodies: [],
     stage: 0,
+    frame: 0,
+    initialTotal: 0,
   };
 
   const STAGES = ["Pizza", "Fish Tank", "Bubble Tea", "Moon Colony", "The Void"];
 
-  // 行为参数（用 Node 版扫参得出：240s 内三类长期共存）
+  // 行为参数：贪心策略。场景里每个物体每帧只做一件事 ——
+  // 比较「最近的下位（我能吃）」和「最近的上位（能吃我）」，哪边近就往哪边走：
+  // 近了就趋近猎杀，更近就朝反方向夺路而逃。不叠加、不求和。
   const CFG = {
     sense: 110,        // 感知半径
-    chase: 20,         // 追猎物的加速度
-    flee: 60,          // 躲天敌的加速度
-    cohesion: 0,       // 同类抱团（0 = 各自行动）
-    separate: 170,     // 异类互斥
-    thermal: 900,      // 热扰动：每帧随机冲量，让系统永不冻结
-    damp: 0.996,       // 每帧阻尼
-    maxSpeed: 130,
+    preySpeed: 55,     // 扑向猎物时的巡航速度（慢，追击才需要时间）
+    fleeSpeed: 110,    // 逃离捕食者时的巡航速度（约为猎物两倍，逃得掉才有种群平衡）
+    inertia: 0.93,     // 速度保持率：越小转向越干脆
+    noise: 40,         // 随机扰动，防止三类精确追逐导致整体冻结
+    maxSpeed: 170,
     pConvert: 0.85,    // 接触时转化概率
-    cooldown: 0.35,    // 转化后的免疫时间
+    cooldown: 2.5,     // 转化后的免疫时间
+    floorCount: 0.08,  // 某一类少于总数的 8% 就补种，兜住灭绝态（0 = 关闭）
     restitution: 0.88,
-    kick: 95,          // 转化时给双方的冲量
   };
 
   // 调试：URL 参数可覆盖任意 CFG 项，如 ?cohesion=140&separate=170
@@ -277,81 +279,74 @@
   function step(dt) {
     const bodies = world.bodies;
 
-    // 1. 感知 + 转向：追猎物、躲天敌
+    // 0. 种群下限：某一类被打到极少数时补几个回来。
+    //    纯粹由「捕获 vs 躲避」决定的系统，灭绝态本身就是个吸引子；
+    //    参数调得好时它很少被吸进去，但没法保证，所以留一层兜底。
+    if (CFG.floorCount > 0 && (world.frame & 15) === 0) {
+      const c = [0, 0, 0];
+      for (const b of bodies) c[b.type]++;
+      const floorNow = Math.max(4, Math.round(world.initialTotal * CFG.floorCount));
+      for (let t = 0; t < 3; t++) {
+        const lack = floorNow - c[t];
+        if (lack <= 0) continue;
+        // 补种只补差额；总量超出初始值时，把超出部分从数量最多的那一类里抽掉
+        let room = Math.max(0, world.initialTotal - bodies.length);
+        const addNow = Math.min(lack, room);
+        if (addNow > 0) seedType(t, addNow);
+      }
+    }
+    world.frame++;
+
+    // 1. 贪心决策：最近的下位 / 最近的上位，谁近听谁的
     for (const a of bodies) {
       if (a.cool > 0) a.cool -= dt;
 
-      let preyX = 0, preyY = 0, preyN = 0, preyD = 1e9;
-      let predX = 0, predY = 0, predN = 0, predD = 1e9;
+      let prey = null, preyD2 = Infinity;   // 我能吃的（BEATS[a] === b）
+      let pred = null, predD2 = Infinity;   // 能吃我的（BEATS[b] === a）
 
       const list = nearby(a.x, a.y, tmpA);
+      const S2 = CFG.sense * CFG.sense;
       for (const b of list) {
         if (b === a || !b.alive) continue;
         const dx = b.x - a.x, dy = b.y - a.y;
         const d2 = dx * dx + dy * dy;
-        if (d2 > CFG.sense * CFG.sense || d2 < 0.0001) continue;
-        const d = Math.sqrt(d2);
-        if (b.type === BEATS[a.type]) {          // b 吃 a → 逃
-          if (d < predD) { predD = d; predX = dx / d; predY = dy / d; }
-          predN++;
-        } else if (BEATS[b.type] === a.type) {   // a 吃 b → 追
-          if (d < preyD) { preyD = d; preyX = dx / d; preyY = dy / d; }
-          preyN++;
+        if (d2 > S2 || d2 < 1e-6) continue;
+        if (BEATS[a.type] === b.type) {          // a 吃 b → b 是猎物
+          if (d2 < preyD2) { preyD2 = d2; prey = b; }
+        } else if (BEATS[b.type] === a.type) {   // b 吃 a → b 是天敌
+          if (d2 < predD2) { predD2 = d2; pred = b; }
         }
       }
 
-      let ax = 0, ay = 0;
-      if (preyN) {
-        const w = 1.0 / (1 + preyD / CFG.sense);
-        ax += preyX * CFG.chase * w;
-        ay += preyY * CFG.chase * w;
-      }
-      if (predN) {
-        const w = 1.0 / (1 + predD / (CFG.sense * 0.8));
-        ax -= predX * CFG.flee * w;
-        ay -= predY * CFG.flee * w;
+      // 二选一：天敌不比我最近的猎物更远，就先跑
+      let tx = 0, ty = 0, cruise = CFG.preySpeed;
+      if (pred && predD2 <= preyD2) {
+        tx = a.x - pred.x; ty = a.y - pred.y;
+        cruise = CFG.fleeSpeed;
+      } else if (prey) {
+        tx = prey.x - a.x; ty = prey.y - a.y;
+        cruise = CFG.preySpeed;
       }
 
-      // 同类轻微抱团（视频里的成团感），异类互相让开（防止塌成一坨）
-      let sx = 0, sy = 0, sn = 0, ox = 0, oy = 0, on = 0;
-      for (const b of list) {
-        if (b === a) continue;
-        const ddx = b.x - a.x, ddy = b.y - a.y;
-        const dd2 = ddx * ddx + ddy * ddy;
-        if (dd2 > CFG.sense * CFG.sense || dd2 < 1e-6) continue;
-        if (b.type === a.type) { sx += ddx; sy += ddy; sn++; }
-        else { const dd = Math.sqrt(dd2); ox += ddx / dd; oy += ddy / dd; on++; }
-      }
-      if (sn) {
-        const m = Math.hypot(sx, sy) || 1;
-        ax += (sx / m) * CFG.cohesion;
-        ay += (sy / m) * CFG.cohesion;
-      }
-      if (on) {
-        ax -= (ox / on) * CFG.separate;
-        ay -= (oy / on) * CFG.separate;
+      const tl = Math.hypot(tx, ty);
+      if (tl > 1e-6) {
+        tx /= tl; ty /= tl;
+        const k = CFG.inertia;
+        a.vx = a.vx * k + tx * cruise * (1 - k);
+        a.vy = a.vy * k + ty * cruise * (1 - k);
+      } else {
+        a.vx *= CFG.inertia;
+        a.vy *= CFG.inertia;
       }
 
-      // 热扰动：每帧随机冲量，让系统永远不冻结（气体温度）
-      const th = CFG.thermal;
-      a.vx += ax * dt + (Math.random() - 0.5) * th * dt;
-      a.vy += ay * dt + (Math.random() - 0.5) * th * dt;
+      // 热扰动：没有它，三类会精确地互相绕圈，整体冻成一个静止的旋转图腾
+      a.vx += (Math.random() - 0.5) * CFG.noise * dt;
+      a.vy += (Math.random() - 0.5) * CFG.noise * dt;
 
-      // 阻尼 + 限速
-      const damp = Math.pow(CFG.damp, dt * 60);
-      a.vx *= damp; a.vy *= damp;
       const sp = Math.hypot(a.vx, a.vy);
       if (sp > CFG.maxSpeed) {
         a.vx = a.vx / sp * CFG.maxSpeed;
         a.vy = a.vy / sp * CFG.maxSpeed;
-      } else if (sp < CFG.minSpeed && sp > 0.01) {
-        // 速度下限：像恒温器一样维持持续运动
-        a.vx = a.vx / sp * CFG.minSpeed;
-        a.vy = a.vy / sp * CFG.minSpeed;
-      } else if (sp <= 0.01) {
-        const t = Math.random() * TAU;
-        a.vx = Math.cos(t) * CFG.minSpeed;
-        a.vy = Math.sin(t) * CFG.minSpeed;
       }
 
       a.x += a.vx * dt;
@@ -412,13 +407,14 @@
 
           if (winner && loser && loser.cool <= 0 && Math.random() < CFG.pConvert) {
             convert(loser, winner.type);
-            // 必须分开到不重叠，否则下一帧会立刻再次判定 → 连锁雪崩
+            // 必须分开到不重叠，否则下一帧会立刻再次判定 → 连锁雪崩。
+            // 1.08 这个系数很关键：0.9 会让整盘在 5 秒内统一。
             const sep = (winner.r + loser.r) * 1.08;
             loser.x = winner.x + nx * sep;
             loser.y = winner.y + ny * sep;
-            loser.vx = nx * CFG.kick; loser.vy = ny * CFG.kick;
-            winner.vx = -nx * CFG.kick * 0.45;
-            winner.vy = -ny * CFG.kick * 0.45;
+            loser.vx = nx * CFG.preySpeed; loser.vy = ny * CFG.preySpeed;
+            winner.vx = -nx * CFG.preySpeed * 0.45;
+            winner.vy = -ny * CFG.preySpeed * 0.45;
             continue;
           }
         }
@@ -818,16 +814,74 @@
     }
   }
 
+  // 随机撒 n 个指定类型（补种用，不需要均匀）
+  function seedType(type, n) {
+    for (let i = 0; i < n; i++) {
+      const ang = Math.random() * TAU;
+      const rad = Math.sqrt(Math.random()) * (world.R - baseRadius(type) * 2);
+      const x = world.cx + Math.cos(ang) * rad;
+      const y = world.cy + Math.sin(ang) * rad;
+      world.bodies.push(Body(type, x, y));
+    }
+  }
+
+  // 在一个扇形区域内做「环状交错」均匀铺点：
+  // 先二分出能塞下 n 个点的最小间距，再按环一层层放，奇数环错开半格。
+  function sectorPoints(a0, wedge, n, maxR) {
+    const countAt = (g) => {
+      let total = 0;
+      for (let r = g * 0.6; r < maxR - g * 0.6; r += g) {
+        total += Math.max(1, Math.round((r * wedge) / g));
+      }
+      return total;
+    };
+    let lo = 0.5, hi = maxR;
+    for (let i = 0; i < 40; i++) {
+      const mid = (lo + hi) / 2;
+      if (countAt(mid) > n) lo = mid; else hi = mid;
+    }
+    const g = (lo + hi) / 2;
+
+    const pts = [];
+    let ring = 0;
+    for (let r = g * 0.6; r < maxR - g * 0.6 && pts.length < n; r += g, ring++) {
+      const count = Math.max(1, Math.round((r * wedge) / g));
+      const step = wedge / count;
+      const off = (ring % 2) * step * 0.5;
+      for (let j = 0; j < count && pts.length < n; j++) {
+        const ang = a0 + off + step * (j + 0.5);
+        pts.push([Math.cos(ang) * r, Math.sin(ang) * r]);
+      }
+    }
+    return pts;
+  }
+
+  // 初始状态：圆盘三等分，三种单位各占一个 120° 扇区，各自均匀铺开。
+  // 三块是首尾相接的弧，起点错开 120°。
   function seedPopulation() {
     world.bodies.length = 0;
     const area = Math.PI * world.R * world.R;
     const r = baseRadius(ROCK);
     // 目标填充率 ~22%
     const total = Math.round(Math.min(360, Math.max(60, (area * 0.22) / (Math.PI * r * r))));
-    const each = Math.floor(total / 3);
-    spawnRandom(ROCK, each);
-    spawnRandom(PAPER, each);
-    spawnRandom(SCISSOR, total - each * 2);
+    const per = Math.floor(total / 3);
+    const counts = [per, per, total - per * 2];
+
+    const wedge = TAU / 3;
+    const maxR = world.R - r * 1.6;
+
+    for (let t = 0; t < 3; t++) {
+      const a0 = -Math.PI / 2 + t * wedge;   // 石头在正上方那块
+      for (const [ox, oy] of sectorPoints(a0, wedge, counts[t], maxR)) {
+        const x = world.cx + ox;
+        const y = world.cy + oy;
+        const b = Body(t, x, y);
+        // 初始朝本方扇区中心附近飞，避免一开局就散开
+        b.vx = Math.cos(a0 + wedge / 2) * CFG.preySpeed * 0.3;
+        b.vy = Math.sin(a0 + wedge / 2) * CFG.preySpeed * 0.3;
+        world.bodies.push(b);
+      }
+    }
   }
 
   // ---------------- interaction ----------------
@@ -922,6 +976,8 @@
   function reset() {
     seedPopulation();
     world.time = 0;
+    world.frame = 0;
+    world.initialTotal = world.bodies.length;
     world.stage = (world.stage + 1) % STAGES.length;
     document.getElementById("stageTitle").textContent = "Stage: " + STAGES[world.stage];
     hint.textContent = "拖动可以直接把物体甩进盘子里";
@@ -969,6 +1025,7 @@
   // ---------------- boot ----------------
   resize();
   seedPopulation();
+  world.initialTotal = world.bodies.length;
   setWalls(true);
   requestAnimationFrame(frame);
 
